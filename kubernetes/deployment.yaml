@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations:
+    deployment.kubernetes.io/revision: "13"
+    kubectl.kubernetes.io/last-applied-configuration: |
+      {"apiVersion":"apps/v1","kind":"Deployment","metadata":{"annotations":{},"name":"energy-price-api","namespace":"default"},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"energy-price-api"}},"template":{"metadata":{"labels":{"app":"energy-price-api"}},"spec":{"containers":[{"image":"energy-price-api:latest","imagePullPolicy":"IfNotPresent","name":"energy-price-api","ports":[{"containerPort":8000}]}]}}}}
+  creationTimestamp: "2026-07-14T15:13:33Z"
+  generation: 13
+  name: energy-price-api
+  namespace: default
+  resourceVersion: "251106"
+  uid: 97826d68-13bf-4caa-8d2b-5bed9114f1cc
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: energy-price-api
+  strategy:
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 25%
+    type: RollingUpdate
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/restartedAt: "2026-07-14T17:13:42+02:00"
+      labels:
+        app: energy-price-api
+    spec:
+      containers:
+      - env:
+        - name: CLICKHOUSE_HOST
+          value: host.docker.internal
+        - name: CLICKHOUSE_PORT
+          value: "8123"
+        - name: MLFLOW_TRACKING_URI
+          value: http://host.docker.internal:5000
+        - name: MLFLOW_S3_ENDPOINT_URL
+          value: http://host.docker.internal:9000
+        - name: AWS_ACCESS_KEY_ID
+          value: minioadmin
+        - name: AWS_SECRET_ACCESS_KEY
+          value: minioadmin
+        image: energy-price-api:v5
+        imagePullPolicy: IfNotPresent
+        name: energy-price-api
+        ports:
+        - containerPort: 8000
+          protocol: TCP
+        resources:
+          limits:
+            cpu: 500m
+            memory: 512Mi
+          requests:
+            cpu: 100m
+            memory: 256Mi
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+      dnsPolicy: ClusterFirst
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext: {}
+      terminationGracePeriodSeconds: 30
+status:
+  availableReplicas: 1
+  conditions:
+  - lastTransitionTime: "2026-07-16T13:42:23Z"
+    lastUpdateTime: "2026-07-16T13:42:23Z"
+    message: Deployment has minimum availability.
+    reason: MinimumReplicasAvailable
+    status: "True"
+    type: Available
+  - lastTransitionTime: "2026-07-14T15:13:33Z"
+    lastUpdateTime: "2026-07-18T00:43:05Z"
+    message: ReplicaSet "energy-price-api-75d9944695" has successfully progressed.
+    reason: NewReplicaSetAvailable
+    status: "True"
+    type: Progressing
+  observedGeneration: 13
+  readyReplicas: 1
+  replicas: 1
+  updatedReplicas: 1

@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Energy Price Forecasting — MLOps Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --border: #e3e2dc;
+    --text: #14140f; --text-secondary: #5f5e5a; --text-muted: #898781;
+    --accent: #2a78d6; --danger: #e34948; --success: #199e70;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2rem; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.5rem; }
+  .topbar .title { font-weight: 600; font-size: 16px; }
+  .topbar a { font-size: 13px; color: var(--text-secondary); text-decoration: none; border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin-left: 8px; }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 1.5rem; }
+  .metric { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1rem; }
+  .metric .label { font-size: 13px; color: var(--text-secondary); margin: 0 0 4px; }
+  .metric .value { font-size: 20px; font-weight: 600; margin: 0; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  .dot.stable { background: var(--success); }
+  .dot.monitor { background: #eda100; }
+  .dot.drift_detected { background: var(--danger); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+  .card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; flex-wrap: wrap; gap: 8px; }
+  .card-header h3 { font-size: 14px; font-weight: 600; margin: 0; }
+  select { font-size: 13px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--text-secondary); margin-bottom: 8px; }
+  .legend span { display: flex; align-items: center; gap: 4px; }
+  .legend .line { width: 10px; height: 2px; display: inline-block; }
+  .rmse-tag { margin-left: auto; color: var(--text-muted); }
+  .chart-wrap { position: relative; width: 100%; height: 240px; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  table { width: 100%; font-size: 13px; border-collapse: collapse; }
+  td { padding: 4px 0; }
+  td.right { text-align: right; }
+  .accent { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="topbar">
+    <span class="title">energy-price-forecasting-mlops</span>
+    <span>
+      <a href="/docs">API docs</a>
+      <a href="{{ mlflow_ui_url | default('#') }}">MLflow</a>
+    </span>
+  </div>
+
+  <div class="metrics">
+    <div class="metric">
+      <p class="label">Production model</p>
+      <p class="value">{{ model_info.algorithm }} v{{ model_info.model_version }}</p>
+    </div>
+    <div class="metric">
+      <p class="label">RMSE (validation)</p>
+      <p class="value">{{ model_info.metrics.rmse | default("n/a") }} <small>EUR/MWh</small></p>
+    </div>
+    <div class="metric">
+      <p class="label">Interval coverage (target 80%)</p>
+      <p class="value">
+        {% if model_info.metrics.interval_coverage_calibrated is not none %}
+          {{ (model_info.metrics.interval_coverage_calibrated * 100) | round(1) }}<small>%</small>
+        {% else %}
+          n/a
+        {% endif %}
+      </p>
+    </div>
+    <div class="metric">
+      <p class="label">Warehouse rows</p>
+      <p class="value">{{ "{:,}".format(snapshot.row_count) if snapshot.row_count else "n/a" }}</p>
+    </div>
+    <div class="metric">
+      <p class="label">Drift status</p>
+      <p class="value"><span class="dot {{ drift.status }}"></span>{{ drift.status.replace("_", " ") | title }}</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h3>Predicted vs actual price</h3>
+      <select id="daySelect">
+        {% for d in available_dates %}
+        <option value="{{ d }}">{{ d }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="legend">
+      <span><span class="line" style="background: var(--accent);"></span>Actual</span>
+      <span><span class="line" style="background: var(--danger); border-top: 2px dashed var(--danger);"></span>Predicted</span>
+      <span class="rmse-tag" id="dayRmse"></span>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="predChart" role="img" aria-label="Line chart comparing predicted and actual price for the selected day"></canvas>
+    </div>
+  </div>
+
+  <div class="two-col">
+    <div class="card">
+      <h3 style="font-size:14px; font-weight:600; margin:0 0 10px;">Data snapshot</h3>
+      <table>
+        <tr><td>Source table</td><td class="right">mart_flexibility_signals</td></tr>
+        <tr><td>Rows</td><td class="right">{{ "{:,}".format(snapshot.row_count) if snapshot.row_count else "n/a" }}</td></tr>
+        <tr><td>Earliest</td><td class="right">{{ snapshot.earliest | default("n/a") }}</td></tr>
+        <tr><td>Latest</td><td class="right">{{ snapshot.latest | default("n/a") }}</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h3 style="font-size:14px; font-weight:600; margin:0 0 10px;">Drift detail</h3>
+      <table>
+        <tr><td>Status</td><td class="right"><span class="dot {{ drift.status }}"></span>{{ drift.status.replace("_", " ") | title }}</td></tr>
+        <tr><td>Checked</td><td class="right">{{ drift.checked_at.strftime("%b %d, %H:%M") if drift.checked_at else "n/a" }}</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3 style="font-size:14px; font-weight:600; margin:0 0 8px;">Model registry — iteration history</h3>
+    <div class="chart-wrap" style="height: 180px; margin-bottom: 14px;">
+      <canvas id="versionChart" role="img" aria-label="Bar chart comparing RMSE and R-squared across model versions"></canvas>
+    </div>
+    <table>
+      <thead>
+        <tr style="color: var(--text-muted); font-size: 12px;">
+          <td>Version</td>
+          <td class="right">Stage</td>
+          <td class="right">RMSE</td>
+          <td class="right">R²</td>
+          <td class="right">Trained</td>
+        </tr>
+      </thead>
+      <tbody>
+      {% for v in versions %}
+      <tr>
+        <td>v{{ v.version }}</td>
+        <td class="right {{ 'accent' if v.stage == 'Production' else '' }}">{{ v.stage }}</td>
+        <td class="right">{{ v.metrics.rmse | default("n/a") }}</td>
+        <td class="right">{{ v.metrics.r2 | default("n/a") }}</td>
+        <td class="right">{{ v.trained_at.strftime("%b %d") if v.trained_at else "n/a" }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+</div>
+
+<script>
+const daySelect = document.getElementById('daySelect');
+const rmseTag = document.getElementById('dayRmse');
+let chart;
+
+async function loadDay(dateStr) {
+  const res = await fetch(`/predictions/daily?date=${dateStr}`);
+  if (!res.ok) {
+    rmseTag.textContent = 'No data for this day';
+    return;
+  }
+  const data = await res.json();
+  const labels = data.points.map(p => p.hour);
+  const actual = data.points.map(p => p.actual_price_eur_mwh);
+  const predicted = data.points.map(p => p.predicted_price_eur_mwh);
+
+  rmseTag.textContent = data.rmse_eur_mwh != null
+    ? `RMSE ${data.rmse_eur_mwh} EUR/MWh`
+    : '';
+
+  if (chart) {
+    chart.data.labels = labels;
+    chart.data.datasets[0].data = actual;
+    chart.data.datasets[1].data = predicted;
+    chart.update();
+    return;
+  }
+
+  chart = new Chart(document.getElementById('predChart'), {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Actual', data: actual, borderColor: '#2a78d6', backgroundColor: 'transparent', borderWidth: 2, pointRadius: 0, tension: 0.3 },
+        { label: 'Predicted', data: predicted, borderColor: '#e34948', backgroundColor: 'transparent', borderWidth: 2, borderDash: [4, 3], pointRadius: 0, tension: 0.3 }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        y: { grid: { color: '#e1e0d9' }, ticks: { color: '#898781', font: { size: 11 } } },
+        x: { grid: { display: false }, ticks: { color: '#898781', font: { size: 11 }, maxRotation: 0 } }
+      }
+    }
+  });
+}
+
+if (daySelect.options.length > 0) {
+  daySelect.addEventListener('change', e => loadDay(e.target.value));
+  loadDay(daySelect.value);
+} else {
+  rmseTag.textContent = 'No prediction dates available yet';
+}
+
+// Version comparison chart — built from server-rendered version data,
+// reversed to read oldest-to-newest (left to right) as a progression.
+const versionData = [
+  {% for v in versions %}
+  { version: 'v{{ v.version }}', stage: '{{ v.stage }}', rmse: {{ v.metrics.rmse | default('null', true) }}, r2: {{ v.metrics.r2 | default('null', true) }} }{{ "," if not loop.last }}
+  {% endfor %}
+].reverse();
+
+new Chart(document.getElementById('versionChart'), {
+  type: 'bar',
+  data: {
+    labels: versionData.map(v => v.version),
+    datasets: [
+      {
+        label: 'RMSE (EUR/MWh)',
+        data: versionData.map(v => v.rmse),
+        backgroundColor: versionData.map(v => v.stage === 'Production' ? '#2a78d6' : '#c9c7bd'),
+        yAxisID: 'y',
+        borderRadius: 4,
+      },
+      {
+        label: 'R²',
+        data: versionData.map(v => v.r2),
+        type: 'line',
+        borderColor: '#199e70',
+        backgroundColor: 'transparent',
+        borderWidth: 2,
+        pointRadius: 4,
+        pointBackgroundColor: '#199e70',
+        yAxisID: 'y1',
+      }
+    ]
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: { display: true, position: 'top', labels: { boxWidth: 10, font: { size: 11 }, color: '#5f5e5a' } }
+    },
+    scales: {
+      y: {
+        position: 'left',
+        title: { display: true, text: 'RMSE (EUR/MWh)', font: { size: 10 }, color: '#898781' },
+        grid: { color: '#e1e0d9' },
+        ticks: { color: '#898781', font: { size: 11 } }
+      },
+      y1: {
+        position: 'right',
+        title: { display: true, text: 'R²', font: { size: 10 }, color: '#898781' },
+        min: 0, max: 1,
+        grid: { display: false },
+        ticks: { color: '#898781', font: { size: 11 } }
+      },
+      x: { grid: { display: false }, ticks: { color: '#898781', font: { size: 11 } } }
+    }
+  }
+});
+</script>
+</body>
+</html>
